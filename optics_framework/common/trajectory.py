@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Collection, Literal
 
-from optics_framework.common.logging_config import mask_secret_values, mask_secrets
+from optics_framework.common.logging_config import mask_secret_values, register_config_secret
 from optics_framework.helper.version import VERSION
 
 SCHEMA_VERSION = "ATIF-v1.8"
@@ -94,7 +94,12 @@ class Trajectory:
             self.turns[i] = replace(self.turns[i], image=None)
 
     def document(self, secrets: Collection[str] = (), session_id: str = "", images: bool = True) -> dict[str, Any]:
-        """The ATIF document, every known secret masked; a screenshot is referenced as ``images/step_<n>.png``."""
+        """The ATIF document, every known secret masked; a screenshot is referenced as ``images/step_<n>.png``.
+
+        ``secrets`` join the process's secrets first, so the document is masked as the logs are, from one registry.
+        """
+        for value in secrets:
+            register_config_secret("secret", value)
         steps = [_step(n, turn, images and turn.image is not None) for n, turn in enumerate(self.turns, 1)]
         doc: dict[str, Any] = {
             "schema_version": SCHEMA_VERSION,
@@ -103,7 +108,7 @@ class Trajectory:
             "steps": steps,
             "final_metrics": {"total_steps": len(steps)},
         }
-        return _masked(doc, secrets)
+        return mask_secret_values(doc)
 
     def write(self, folder: str | Path, secrets: Collection[str] = ()) -> Path:
         """Write ``trajectory.json`` and its screenshots under ``folder``; returns the JSON file's path."""
@@ -157,14 +162,3 @@ def _parts(n: int, text: str, image: bool) -> str | list[dict[str, Any]]:
         {"type": "text", "text": text},
         {"type": "image", "source": {"media_type": "image/png", "path": f"{IMAGES_DIR}/{_image_name(n)}"}},
     ]
-
-
-def _masked(value: Any, secrets: Collection[str]) -> Any:
-    """``value`` with every string masked: the secrets the process knows, plus ``secrets``."""
-    if isinstance(value, str):
-        return mask_secrets(mask_secret_values(value), secrets)
-    if isinstance(value, dict):
-        return {key: _masked(item, secrets) for key, item in value.items()}
-    if isinstance(value, list):
-        return [_masked(item, secrets) for item in value]
-    return value
