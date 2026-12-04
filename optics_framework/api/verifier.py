@@ -4,7 +4,7 @@ from typing import Callable, Optional, Any, List, Tuple
 
 from optics_framework.common.error import ElementNotFound, OpticsError, Code, is_element_not_found
 from optics_framework.common.logging_config import SENSITIVE_PREFIX, internal_logger, mask_secrets
-from optics_framework.common import fallback, utils
+from optics_framework.common import fallback, test_context, utils
 from optics_framework.common.instance_fallback import InstanceFallback
 from optics_framework.common.optics_builder import OpticsBuilder
 from optics_framework.common.popup_guard import STOPS as POPUP_STOPS
@@ -128,7 +128,7 @@ class Verifier:
                     raise ElementNotFound(element)
                 raise OpticsError(Code.E0401, message=f"Element '{element}' is not visible.")
             return
-        locators = fallback.alternatives(element)
+        locators = test_context.alternatives(element)
         # One guarded step around the whole wait, so a popup that comes back counts against max_per_step.
         try:
             found = self._popup_step("is_element", element, lambda: self._wait_gone(locators, seconds))

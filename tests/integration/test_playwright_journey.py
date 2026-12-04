@@ -21,6 +21,7 @@ import pytest
 
 playwright_api = pytest.importorskip("playwright.async_api")
 
+from optics_framework.common.strategies import NEXT_LOCATOR_AFTER_S  # noqa: E402
 from optics_framework.helper.execute import run_project  # noqa: E402
 
 pytestmark = pytest.mark.black_box
@@ -244,8 +245,10 @@ def test_the_report_shows_how_long_each_step_looked_with_each_strategy(tmp_path,
         # The pytest runner gives a step no elapsed. Elapsed has 2 decimals and each lookup 3, so allow for rounding.
         if kw.get("elapsed") is not None:
             assert sum(lookups.values()) <= float(kw.get("elapsed")) + 0.005 + 0.0005 * len(lookups)
-    # ${sign_in} names a stale id first, which waits out element_timeout_ms before "Sign in" matches.
-    assert float(found.find("lookup[@strategy='Text']").get("time")) >= 3.0
+    # ${sign_in} names a stale id first: its lookup waits the head start, then ends because "Sign in" is on the screen.
+    stale = float(found.find("lookup[@strategy='Text']").get("time"))
+    assert stale >= NEXT_LOCATOR_AFTER_S
+    assert stale < 3.0  # element_timeout_ms
     assert (asserted.get("status"), missing.get("status")) == ("PASS", "FAIL")
 
 

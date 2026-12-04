@@ -35,19 +35,6 @@ def bind_alternatives(param_name: str, values: Sequence[Any] | Callable[[], Sequ
     test_context.fallback_alternatives.set(bound)
 
 
-def alternatives(value: Any, param_name: str = "element") -> tuple[Any, ...]:
-    """Candidate values bound to ``param_name`` for the active step, or ``(value,)`` when unbound."""
-    bound = test_context.fallback_alternatives.get()
-    if not bound or param_name not in bound:
-        return (value,)
-    entry = bound[param_name]
-    if callable(entry):
-        resolved = tuple(entry())
-        test_context.fallback_alternatives.set({**bound, param_name: resolved})
-        return resolved
-    return entry
-
-
 def stop_advancing() -> None:
     """Prevent the active ladder from advancing after this attempt fails (used once all alternatives were inspected)."""
     ladder = _active_ladder.get()
