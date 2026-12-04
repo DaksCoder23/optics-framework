@@ -1010,7 +1010,7 @@ class StrategyManager:
         blind: Exception | None = None
         strategies = self._locate_strategies(text_only)
         reading = _ReadDuringPolls(self, strategies, effective_element, element_type, index, use_aoi)
-        later_shown = None if use_aoi else _later_locator_shown(strategies, element, text_only, index)
+        later_shown = None if use_aoi else _later_locator_shown(strategies, element, index)
         for strategy in strategies:
             execution_logger.debug(f"Trying strategy: {type(strategy).__name__} for element: {effective_element}")
             try:
@@ -1447,25 +1447,24 @@ def _session_setting(source: Any, name: str) -> bool:
         return False
 
 
-def _later_locator_shown(strategies: list, element: str, text_only: bool, index: int) -> Callable[[], bool] | None:
+def _later_locator_shown(strategies: list, element: str, index: int) -> Callable[[], bool] | None:
     """A ``poll_wait`` check that is met once a locator listed after ``element`` for this step is on the screen, after
     ``element`` has had ``NEXT_LOCATOR_AFTER_S`` to show; None when no later locator or no polling lookup applies.
 
     It ends the wait of a stale locator early, so the fallback ladder tries the next one (Config.next_locator_while_waiting).
     """
-    pool = [str(locator) for locator in test_context.alternatives(element)]
-    if element not in pool:
-        return None
-    later = [
-        _lookup_form(locator, text_only) for locator in pool[pool.index(element) + 1:]
-        if utils.determine_element_type(locator) != "Image"
-    ]
     sources = [
         s.element_source for s in strategies
         if getattr(s.element_source, "polls_for_element", False) is True
         and _session_setting(s.element_source, "next_locator_while_waiting")
     ]
-    if not later or not sources:
+    if not sources:
+        return None
+    pool = [str(locator) for locator in test_context.alternatives(element)]
+    if element not in pool:
+        return None
+    later = [form for locator in pool[pool.index(element) + 1:] if (form := _native_form(locator)) is not None]
+    if not later:
         return None
     since = time.monotonic()
 
@@ -1481,9 +1480,16 @@ def _later_locator_shown(strategies: list, element: str, text_only: bool, index:
     return shown
 
 
-def _lookup_form(locator: str, text_only: bool) -> str:
-    stripped, _ = utils.parse_text_only_prefix(locator)
-    return stripped if text_only else utils.resolve_locator(stripped)
+def _native_form(locator: str) -> str | None:
+    """``locator`` as a polling source looks it up, or None when that source's count cannot speak for it: an image, an
+    OCR-only ``text_only:`` value, or an ``id:`` with no id, which its own lookup reports when the ladder reaches it."""
+    stripped, text_only = utils.parse_text_only_prefix(locator)
+    if text_only or utils.determine_element_type(stripped) == "Image":
+        return None
+    try:
+        return utils.resolve_locator(stripped)
+    except OpticsError:
+        return None
 
 
 def _count(source: Any, locator: str) -> int:

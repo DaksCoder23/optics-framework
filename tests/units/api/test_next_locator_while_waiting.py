@@ -8,14 +8,16 @@ from types import SimpleNamespace
 import pytest
 
 from optics_framework.api.keywords import build_keywords
-from optics_framework.common import fallback, poll_wait, strategies
+from optics_framework.common import fallback, poll_wait
 from optics_framework.common.base_factory import InstanceFallback
 from optics_framework.common.config_handler import Config, ConfigHandler
 from optics_framework.common.models import ElementData, ModuleData
+from optics_framework.common.strategies import NEXT_LOCATOR_AFTER_S as HEAD_START
 from tests.units.fakes import Node, Phone, PhoneBuilder, PhoneSource
 
-SIGN_IN = (60, 80)
+CONTINUE, SIGN_IN = (10, 10), (60, 80)
 TIMEOUT_S = 10.0
+NEVER = float("inf")
 
 
 class PollingSource(PhoneSource):
@@ -46,14 +48,14 @@ class PollingSource(PhoneSource):
 def web(tmp_path, fake_time, monkeypatch):
     monkeypatch.setattr(poll_wait, "time", fake_time)
 
-    def build(*nodes, setting=None, shows_at=None):
-        phone = Phone(list(nodes))
+    def build(setting, shows_at):
+        phone = Phone([Node("Continue", CONTINUE), Node("Sign in", SIGN_IN)])
         extra = {} if setting is None else {"next_locator_while_waiting": setting}
         config = Config(execution_output_path=str(tmp_path), **extra)
         builder = PhoneBuilder(phone, config)
         driver = builder._driver.instances[0]
         driver.event_sdk = SimpleNamespace(config_handler=ConfigHandler(config))  # where a source reads its session's config
-        builder._source = InstanceFallback([PollingSource(phone, driver, shows_at or {})])
+        builder._source = InstanceFallback([PollingSource(phone, driver, shows_at)])
         session = SimpleNamespace(optics=builder, modules=ModuleData(modules={}), elements=ElementData(),
                                   config_handler=ConfigHandler(config))
         return phone, build_keywords(session).action_keyword
@@ -61,7 +63,7 @@ def web(tmp_path, fake_time, monkeypatch):
     return SimpleNamespace(build=build, clock=fake_time)
 
 
-def press(action, *locators):
+def press(action, locators):
     """Press Element over the locators of one element, as the fallback ladder runs it."""
     def attempt(combo):
         fallback.bind_alternatives("element", locators)
@@ -70,46 +72,30 @@ def press(action, *locators):
     return fallback.run([list(locators)], attempt, "press_element")
 
 
-def test_a_stale_first_locator_stops_waiting_once_the_next_one_shows(web):
-    phone, action = web.build(Node("Sign in", SIGN_IN))
+@pytest.mark.parametrize(("locators", "shows_at", "setting", "pressed", "done_within"), [
+    pytest.param(("Old sign in", "Sign in"), {}, None, SIGN_IN, (HEAD_START, HEAD_START + 1),
+                 id="a stale first locator stops waiting once the next one shows"),
+    pytest.param(("Continue", "Sign in"), {}, None, CONTINUE, (0, HEAD_START),
+                 id="the first locator wins when both show"),
+    pytest.param(("Continue", "Sign in"), {"Continue": HEAD_START / 2}, None, CONTINUE, (HEAD_START / 2, HEAD_START),
+                 id="a first locator that shows within the head start wins"),
+    pytest.param(("Continue", "Sign in"), {"Continue": 2.0, "Sign in": 4.0}, None, CONTINUE, (2.0, 4.0),
+                 id="a first locator that shows after the head start wins while the next one is not there yet"),
+    pytest.param(("Old sign in", "Missing button", "Sign in"), {"Sign in": 4.0}, None, SIGN_IN, (4.0, TIMEOUT_S),
+                 id="a later locator that is not on the screen ends no wait"),
+    pytest.param(("Continue", "text_only:Sign in"), {"Continue": 2.0}, None, CONTINUE, (2.0, TIMEOUT_S),
+                 id="an OCR-only later locator ends no wait, though its text is on the page"),
+    pytest.param(("Continue", "id:"), {}, None, CONTINUE, (0, HEAD_START),
+                 id="a later id with no id does not stop the first lookup"),
+    pytest.param(("Old sign in", "Sign in"), {}, False, SIGN_IN, (TIMEOUT_S, NEVER),
+                 id="with the setting off the step waits out the stale locator as before"),
+])
+def test_a_step_stops_waiting_for_its_locator_only_once_a_later_one_shows(
+    web, locators, shows_at, setting, pressed, done_within,
+):
+    phone, action = web.build(setting, shows_at)
 
-    press(action, "Old sign in", "Sign in")
+    press(action, locators)
 
-    assert phone.taps == [SIGN_IN]
-    assert web.clock.now < strategies.NEXT_LOCATOR_AFTER_S + 1
-
-
-def test_the_first_locator_wins_when_both_show(web):
-    phone, action = web.build(Node("Continue", (10, 10)), Node("Sign in", SIGN_IN))
-
-    press(action, "Continue", "Sign in")
-
-    assert phone.taps == [(10, 10)]
-
-
-def test_a_first_locator_that_shows_within_the_head_start_still_wins(web):
-    late = strategies.NEXT_LOCATOR_AFTER_S / 2
-    phone, action = web.build(Node("Continue", (10, 10)), Node("Sign in", SIGN_IN), shows_at={"Continue": late})
-
-    press(action, "Continue", "Sign in")
-
-    assert phone.taps == [(10, 10)]
-
-
-def test_a_later_locator_that_is_not_shown_does_not_end_the_wait(web):
-    phone, action = web.build(Node("Sign in", SIGN_IN), shows_at={"Sign in": 4.0})
-
-    press(action, "Old sign in", "Missing button", "Sign in")
-
-    assert phone.taps == [SIGN_IN]
-    assert web.clock.now >= 4.0  # no lookup stopped waiting before "Sign in" showed
-    assert web.clock.now < TIMEOUT_S
-
-
-def test_with_the_setting_off_the_step_waits_out_the_stale_locator_as_before(web):
-    phone, action = web.build(Node("Sign in", SIGN_IN), setting=False)
-
-    press(action, "Old sign in", "Sign in")
-
-    assert phone.taps == [SIGN_IN]
-    assert web.clock.now >= TIMEOUT_S
+    assert phone.taps == [pressed]
+    assert done_within[0] <= web.clock.now < done_within[1]
