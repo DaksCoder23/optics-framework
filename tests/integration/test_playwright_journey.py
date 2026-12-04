@@ -153,6 +153,20 @@ def test_suite_replays_a_sign_in_journey(tmp_path, engine):
     assert run_project(project, use_printer=False) is True
 
 
+def test_a_stale_first_locator_costs_less_than_the_element_timeout(tmp_path):
+    project = _project(tmp_path, [
+        "Enter Text,${email_field},ava@example.com",
+        "Enter Text,${password_field},@:secret",
+        "Press Element,${sign_in}",
+        "Assert Presence,${welcome}",
+    ], config=CONFIG.replace("element_timeout_ms: 3000", "element_timeout_ms: 10000"))
+
+    started = time.monotonic()
+    assert run_project(project, use_printer=False) is True
+    # sign_in lists the stale '#stale-sign-in-id' first: waiting it out alone would take the whole 10 s.
+    assert time.monotonic() - started < 10
+
+
 def _strict_config(engine, strict):
     return _browser_config(engine) + f"strict_element_match: {str(strict).lower()}\n"
 
