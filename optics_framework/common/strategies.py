@@ -1449,7 +1449,8 @@ def _session_setting(source: Any, name: str) -> bool:
 
 def _later_locator_shown(strategies: list, element: str, index: int) -> Callable[[], bool] | None:
     """A ``poll_wait`` check that is met once a locator listed after ``element`` for this step is on the screen, after
-    ``element`` has had ``NEXT_LOCATOR_AFTER_S`` to show; None when no later locator or no polling lookup applies.
+    ``element`` has had ``NEXT_LOCATOR_AFTER_S`` to show; None when no later locator or no polling lookup applies, or
+    for an ``index`` past the first match, which a look for a visible match cannot vouch for.
 
     It ends the wait of a stale locator early, so the fallback ladder tries the next one (Config.next_locator_while_waiting).
     """
@@ -1458,7 +1459,7 @@ def _later_locator_shown(strategies: list, element: str, index: int) -> Callable
         if getattr(s.element_source, "polls_for_element", False) is True
         and _session_setting(s.element_source, "next_locator_while_waiting")
     ]
-    if not sources:
+    if not sources or index:
         return None
     pool = [str(locator) for locator in test_context.alternatives(element)]
     if element not in pool:
@@ -1472,7 +1473,7 @@ def _later_locator_shown(strategies: list, element: str, index: int) -> Callable
         if time.monotonic() - since < NEXT_LOCATOR_AFTER_S:
             return False
         for locator in later:
-            if any(_count(source, locator) > index for source in sources):
+            if any(_visible(source, locator) for source in sources):
                 internal_logger.debug("'%s' is on the screen, so the lookup of '%s' stops waiting", locator, element)
                 return True
         return False
@@ -1492,12 +1493,13 @@ def _native_form(locator: str) -> str | None:
         return None
 
 
-def _count(source: Any, locator: str) -> int:
+def _visible(source: Any, locator: str) -> bool:
+    """One look, no waiting, for a visible match: a hidden node in the page must not end a wait."""
     try:
-        return source.count(locator) or 0
-    # A count that fails proves nothing; the lookup's own next poll reports a session that ended.
+        return bool(source.check_elements([locator], visible=True)[0])
+    # A look that fails proves nothing; the lookup's own next poll reports a session that ended.
     except Exception:  # noqa: BLE001
-        return 0
+        return False
 
 
 def _missed(error: Exception, strategy: Any, text_only: bool, last: Exception | None, blind: Exception | None

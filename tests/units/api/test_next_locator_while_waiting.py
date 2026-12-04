@@ -18,11 +18,13 @@ from tests.units.fakes import Node, Phone, PhoneBuilder, PhoneSource
 CONTINUE, SIGN_IN = (10, 10), (60, 80)
 TIMEOUT_S = 10.0
 NEVER = float("inf")
+HIDDEN = "hidden"  # in the page from the start, but not shown
 
 
 class PollingSource(PhoneSource):
-    """A web page's find-element source: it polls for its element until the element timeout, like Playwright's. A node
-    named in ``shows_at`` is on the page only from that second on."""
+    """A web page's find-element source: it polls for its element until the element timeout, like Selenium's. A node
+    named in ``shows_at`` is on the page only from that second on, or is ``HIDDEN``: in the page but not shown, which
+    the lookup still finds, as Selenium's does."""
 
     polls_for_element = True
 
@@ -31,7 +33,8 @@ class PollingSource(PhoneSource):
         self.shows_at = shows_at
 
     def _on_page(self, element):
-        return poll_wait.time.now >= self.shows_at.get(element, 0.0)
+        at = self.shows_at.get(element, 0.0)
+        return at == HIDDEN or poll_wait.time.now >= at
 
     def locate(self, element, index=None):
         looks = poll_wait.Looks(0.25, poll_wait.time.monotonic() + TIMEOUT_S)
@@ -40,8 +43,9 @@ class PollingSource(PhoneSource):
             if found is not None or looks.over():
                 return found
 
-    def count(self, element):
-        return int(self._on_page(element) and self.phone.find(element) is not None)
+    def check_elements(self, elements, visible=False):
+        return [self._on_page(element) and not (visible and self.shows_at.get(element) == HIDDEN)
+                and self.phone.find(element) is not None for element in elements]
 
 
 @pytest.fixture
@@ -87,6 +91,8 @@ def press(action, locators):
                  id="an OCR-only later locator ends no wait, though its text is on the page"),
     pytest.param(("Continue", "id:"), {}, None, CONTINUE, (0, HEAD_START),
                  id="a later id with no id does not stop the first lookup"),
+    pytest.param(("Continue", "Sign in"), {"Continue": 2.0, "Sign in": HIDDEN}, None, CONTINUE, (2.0, TIMEOUT_S),
+                 id="a later locator that is in the page but hidden ends no wait"),
     pytest.param(("Old sign in", "Sign in"), {}, False, SIGN_IN, (TIMEOUT_S, NEVER),
                  id="with the setting off the step waits out the stale locator as before"),
 ])
