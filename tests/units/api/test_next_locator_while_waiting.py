@@ -11,6 +11,7 @@ from optics_framework.api.keywords import build_keywords
 from optics_framework.common import fallback, poll_wait
 from optics_framework.common.base_factory import InstanceFallback
 from optics_framework.common.config_handler import Config, ConfigHandler
+from optics_framework.common.error import undefined_element
 from optics_framework.common.models import ElementData, ModuleData
 from optics_framework.common.strategies import NEXT_LOCATOR_AFTER_S as HEAD_START
 from tests.units.fakes import Node, Phone, PhoneBuilder, PhoneSource
@@ -68,9 +69,16 @@ def web(tmp_path, fake_time, monkeypatch):
 
 
 def press(action, locators):
-    """Press Element over the locators of one element, as the fallback ladder runs it."""
+    """Press Element over the locators of one element, as the fallback ladder runs it. The step's candidates resolve
+    when first read, as the runner binds them, and a ``${name}`` no elements file defines fails to resolve."""
+    def resolve():
+        for locator in locators:
+            if locator.startswith("${"):
+                raise undefined_element(locator[2:-1])
+        return locators
+
     def attempt(combo):
-        fallback.bind_alternatives("element", locators)
+        fallback.bind_alternatives("element", resolve)
         return action.press_element(combo[0])
 
     return fallback.run([list(locators)], attempt, "press_element")
@@ -91,6 +99,8 @@ def press(action, locators):
                  id="an OCR-only later locator ends no wait, though its text is on the page"),
     pytest.param(("Continue", "id:"), {}, None, CONTINUE, (0, HEAD_START),
                  id="a later id with no id does not stop the first lookup"),
+    pytest.param(("Continue", "${missing}"), {"Continue": 2.0}, None, CONTINUE, (2.0, TIMEOUT_S),
+                 id="a later locator that does not resolve ends no wait and does not stop the first lookup"),
     pytest.param(("Continue", "Sign in"), {"Continue": 2.0, "Sign in": HIDDEN}, None, CONTINUE, (2.0, TIMEOUT_S),
                  id="a later locator that is in the page but hidden ends no wait"),
     pytest.param(("Old sign in", "Sign in"), {}, False, SIGN_IN, (TIMEOUT_S, NEVER),

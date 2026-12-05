@@ -1449,10 +1449,12 @@ def _session_setting(source: Any, name: str) -> bool:
 
 def _later_locator_shown(strategies: list, element: str, index: int) -> Callable[[], bool] | None:
     """A ``poll_wait`` check that is met once a locator listed after ``element`` for this step is on the screen, after
-    ``element`` has had ``NEXT_LOCATOR_AFTER_S`` to show; None when no later locator or no polling lookup applies, or
-    for an ``index`` past the first match, which a look for a visible match cannot vouch for.
+    ``element`` has had ``NEXT_LOCATOR_AFTER_S`` to show; None when no polling lookup applies, or for an ``index`` past
+    the first match, which a look for a visible match cannot vouch for.
 
     It ends the wait of a stale locator early, so the fallback ladder tries the next one (Config.next_locator_while_waiting).
+    The later locators resolve only once the head start is over, so a lookup that finds ``element`` in time never
+    resolves them.
     """
     sources = [
         s.element_source for s in strategies
@@ -1461,17 +1463,15 @@ def _later_locator_shown(strategies: list, element: str, index: int) -> Callable
     ]
     if not sources or index:
         return None
-    pool = [str(locator) for locator in test_context.alternatives(element)]
-    if element not in pool:
-        return None
-    later = [form for locator in pool[pool.index(element) + 1:] if (form := _native_form(locator)) is not None]
-    if not later:
-        return None
     since = time.monotonic()
+    later: list[str] | None = None
 
     def shown() -> bool:
+        nonlocal later
         if time.monotonic() - since < NEXT_LOCATOR_AFTER_S:
             return False
+        if later is None:
+            later = _later_native_forms(element)
         for locator in later:
             if any(_visible(source, locator) for source in sources):
                 internal_logger.debug("'%s' is on the screen, so the lookup of '%s' stops waiting", locator, element)
@@ -1481,8 +1481,21 @@ def _later_locator_shown(strategies: list, element: str, index: int) -> Callable
     return shown
 
 
+def _later_native_forms(element: str) -> list[str]:
+    """The step's locators listed after ``element``, as a polling source looks them up (``_native_form``); none when
+    the step's candidates do not resolve, such as a ``${name}`` no elements file defines, which the ladder reports when
+    it gets there."""
+    try:
+        pool = [str(locator) for locator in test_context.alternatives(element)]
+    except OpticsError:
+        return []
+    if element not in pool:
+        return []
+    return [form for locator in pool[pool.index(element) + 1:] if (form := _native_form(locator)) is not None]
+
+
 def _native_form(locator: str) -> str | None:
-    """``locator`` as a polling source looks it up, or None when that source's count cannot speak for it: an image, an
+    """``locator`` as a polling source looks it up, or None when that source's look cannot speak for it: an image, an
     OCR-only ``text_only:`` value, or an ``id:`` with no id, which its own lookup reports when the ladder reaches it."""
     stripped, text_only = utils.parse_text_only_prefix(locator)
     if text_only or utils.determine_element_type(stripped) == "Image":
