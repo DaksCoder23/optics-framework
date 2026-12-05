@@ -11,8 +11,8 @@ from optics_framework.api.keywords import build_keywords
 from optics_framework.common import fallback, poll_wait
 from optics_framework.common.base_factory import InstanceFallback
 from optics_framework.common.config_handler import Config, ConfigHandler
-from optics_framework.common.error import undefined_element
 from optics_framework.common.models import ElementData, ModuleData
+from optics_framework.common.runner.step_params import step_arguments, step_candidates
 from optics_framework.common.strategies import NEXT_LOCATOR_AFTER_S as HEAD_START
 from tests.units.fakes import Node, Phone, PhoneBuilder, PhoneSource
 
@@ -69,19 +69,16 @@ def web(tmp_path, fake_time, monkeypatch):
 
 
 def press(action, locators):
-    """Press Element over the locators of one element, as the fallback ladder runs it. The step's candidates resolve
-    when first read, as the runner binds them, and a ``${name}`` no elements file defines fails to resolve."""
-    def resolve():
-        for locator in locators:
-            if locator.startswith("${"):
-                raise undefined_element(locator[2:-1])
-        return locators
+    """``Press Element  ${sign_in}``, with ``sign_in`` listing ``locators`` in the elements file, run as the runner
+    runs a step: its candidates from ``step_candidates``, each try's arguments from ``step_arguments``."""
+    elements = ElementData(elements={"sign_in": list(locators)})
+    method = action.press_element
 
     def attempt(combo):
-        fallback.bind_alternatives("element", resolve)
-        return action.press_element(combo[0])
+        positional, named = step_arguments(method, combo, elements)
+        return method(*positional, **named)
 
-    return fallback.run([list(locators)], attempt, "press_element")
+    return fallback.run(step_candidates(method, ["${sign_in}"], elements), attempt, "press_element")
 
 
 @pytest.mark.parametrize(("locators", "shows_at", "setting", "pressed", "done_within"), [
@@ -99,8 +96,8 @@ def press(action, locators):
                  id="an OCR-only later locator ends no wait, though its text is on the page"),
     pytest.param(("Continue", "id:"), {}, None, CONTINUE, (0, HEAD_START),
                  id="a later id with no id does not stop the first lookup"),
-    pytest.param(("Continue", "${missing}"), {"Continue": 2.0}, None, CONTINUE, (2.0, TIMEOUT_S),
-                 id="a later locator that does not resolve ends no wait and does not stop the first lookup"),
+    pytest.param(("Continue", "//button[@data-user='${user}']"), {"Continue": 2.0}, None, CONTINUE, (2.0, TIMEOUT_S),
+                 id="a later locator with a variable no elements file defines ends no wait"),
     pytest.param(("Continue", "Sign in"), {"Continue": 2.0, "Sign in": HIDDEN}, None, CONTINUE, (2.0, TIMEOUT_S),
                  id="a later locator that is in the page but hidden ends no wait"),
     pytest.param(("Old sign in", "Sign in"), {}, False, SIGN_IN, (TIMEOUT_S, NEVER),
