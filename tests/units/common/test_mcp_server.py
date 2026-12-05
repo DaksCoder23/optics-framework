@@ -473,8 +473,10 @@ def test_send_feedback_posts_a_scrubbed_report_and_never_asks_for_a_retry(monkey
     assert "Carry on with your task" in reply.content[0].text
 
 
-@pytest.mark.parametrize(("extra", "expected"), [({}, True), ({"ocr_while_waiting": False}, False)], ids=["omitted", "off"])
-def test_start_session_passes_the_ocr_while_waiting_setting(monkeypatch, extra, expected):
+@pytest.mark.parametrize("setting", ["ocr_while_waiting", "next_locator_while_waiting"])
+@pytest.mark.parametrize(("value", "expected"), [(None, True), (False, False)], ids=["omitted", "off"])
+def test_start_session_passes_each_while_waiting_setting(monkeypatch, setting, value, expected):
+    extra = {} if value is None else {setting: value}
     started = []
 
     async def start(driver, app, config, setup=()):
@@ -488,4 +490,4 @@ def test_start_session_passes_the_ocr_while_waiting_setting(monkeypatch, extra, 
             return await client.call_tool("start_session", {"driver": "playwright", "app": "about:blank", **extra})
 
     _run(go())
-    assert started[0].ocr_while_waiting is expected
+    assert getattr(started[0], setting) is expected

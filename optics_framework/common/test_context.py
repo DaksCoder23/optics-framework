@@ -11,6 +11,19 @@ fallback_alternatives: ContextVar[dict[str, Any] | None] = ContextVar("fallback_
 popup_run: ContextVar[Any] = ContextVar("popup_run", default=None)
 
 
+def alternatives(value: Any, param_name: str = "element") -> tuple[Any, ...]:
+    """Candidate values bound to ``param_name`` for the active step, or ``(value,)`` when unbound."""
+    bound = fallback_alternatives.get()
+    if not bound or param_name not in bound:
+        return (value,)
+    entry = bound[param_name]
+    if callable(entry):
+        resolved = tuple(entry())
+        fallback_alternatives.set({**bound, param_name: resolved})
+        return resolved
+    return entry
+
+
 @contextmanager
 def case_scope(test_case: str, popup: Any) -> Iterator[None]:
     """Run one test case with its name and the runner's popup record bound, then restore what was bound before."""

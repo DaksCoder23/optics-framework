@@ -1201,13 +1201,16 @@ def build_server(toolset: str | None = None) -> "FastMCP":
         llm_model: Annotated[str, Field(description="Self-heal LLM model.")] = "",
         strict_element_match: Annotated[bool, Field(description="No fuzzy text matches.")] = False,
         ocr_while_waiting: Annotated[bool, Field(description="Read text by OCR while a web lookup waits.")] = True,
+        next_locator_while_waiting: Annotated[
+            bool, Field(description="End a stale locator's wait once a later locator of the step shows.")
+        ] = True,
     ) -> Any:
         capabilities = _session_caps(driver, app, capabilities)
         config = _session_config(
             driver, url, capabilities, elements_sources, text_detection=text_detection,
             image_detection=image_detection, project_path=project_path or None, ai_self_heal=ai_self_heal,
             llm_provider=llm_provider or None, llm_model=llm_model or None, strict_element_match=strict_element_match,
-            ocr_while_waiting=ocr_while_waiting,
+            ocr_while_waiting=ocr_while_waiting, next_locator_while_waiting=next_locator_while_waiting,
         )
         return await _start(driver, app, config, _setup_lines(driver, capabilities))
 

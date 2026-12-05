@@ -21,6 +21,7 @@ import pytest
 
 playwright_api = pytest.importorskip("playwright.async_api")
 
+from optics_framework.common.strategies import NEXT_LOCATOR_AFTER_S  # noqa: E402
 from optics_framework.helper.execute import run_project  # noqa: E402
 
 pytestmark = pytest.mark.black_box
@@ -152,6 +153,20 @@ def test_suite_replays_a_sign_in_journey(tmp_path, engine):
     assert run_project(project, use_printer=False) is True
 
 
+def test_a_stale_first_locator_costs_less_than_the_element_timeout(tmp_path):
+    project = _project(tmp_path, [
+        "Enter Text,${email_field},ava@example.com",
+        "Enter Text,${password_field},@:secret",
+        "Press Element,${sign_in}",
+        "Assert Presence,${welcome}",
+    ], config=CONFIG.replace("element_timeout_ms: 3000", "element_timeout_ms: 10000"))
+
+    started = time.monotonic()
+    assert run_project(project, use_printer=False) is True
+    # sign_in lists the stale '#stale-sign-in-id' first: waiting it out alone would take the whole 10 s.
+    assert time.monotonic() - started < 10
+
+
 def _strict_config(engine, strict):
     return _browser_config(engine) + f"strict_element_match: {str(strict).lower()}\n"
 
@@ -244,8 +259,10 @@ def test_the_report_shows_how_long_each_step_looked_with_each_strategy(tmp_path,
         # The pytest runner gives a step no elapsed. Elapsed has 2 decimals and each lookup 3, so allow for rounding.
         if kw.get("elapsed") is not None:
             assert sum(lookups.values()) <= float(kw.get("elapsed")) + 0.005 + 0.0005 * len(lookups)
-    # ${sign_in} names a stale id first, which waits out element_timeout_ms before "Sign in" matches.
-    assert float(found.find("lookup[@strategy='Text']").get("time")) >= 3.0
+    # ${sign_in} names a stale id first: its lookup waits the head start, then ends because "Sign in" is on the screen.
+    stale = float(found.find("lookup[@strategy='Text']").get("time"))
+    assert stale >= NEXT_LOCATOR_AFTER_S
+    assert stale < 3.0  # element_timeout_ms
     assert (asserted.get("status"), missing.get("status")) == ("PASS", "FAIL")
 
 

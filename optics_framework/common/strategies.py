@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 from optics_framework.common.instance_fallback import InstanceFallback
 from optics_framework.common.elementsource_interface import ElementSourceInterface
-from optics_framework.common import keyword_outcome, poll_wait, utils
+from optics_framework.common import keyword_outcome, poll_wait, test_context, utils
 from optics_framework.common.ocr_probe import OcrProbe, ScreenHit, region_unchanged
 from optics_framework.common.logging_config import internal_logger, execution_logger
 from optics_framework.common.execution_tracer import execution_tracer
@@ -596,6 +596,8 @@ class ImageDetectionStrategy(LocatorStrategy):
 
 
 _SAME_ELEMENT_OVERLAP = 0.6
+# How long a locator is looked for before a later locator of the same step that is already on the screen ends its wait.
+NEXT_LOCATOR_AFTER_S = 1.0
 _SAME_TEXT_INSIDE = 0.9
 _ASSERT_POLL_INTERVAL_S = 0.5
 _VISION_INTERVAL_S = 2.0
@@ -1008,12 +1010,14 @@ class StrategyManager:
         blind: Exception | None = None
         strategies = self._locate_strategies(text_only)
         reading = _ReadDuringPolls(self, strategies, effective_element, element_type, index, use_aoi)
+        later_shown = None if use_aoi else _later_locator_shown(strategies, element, index)
         for strategy in strategies:
             execution_logger.debug(f"Trying strategy: {type(strategy).__name__} for element: {effective_element}")
             try:
-                locate_result = reading.look(strategy) if reading.handles(strategy) else self._try_strategy_locate(
-                    strategy, effective_element, element_type, use_aoi, aoi_x, aoi_y, aoi_width, aoi_height, index
-                )
+                with poll_wait.checking(later_shown) if later_shown else nullcontext():
+                    locate_result = reading.look(strategy) if reading.handles(strategy) else self._try_strategy_locate(
+                        strategy, effective_element, element_type, use_aoi, aoi_x, aoi_y, aoi_width, aoi_height, index
+                    )
             except Exception as e:
                 raise_if_session_dead(e)
                 last_error, blind = _missed(e, strategy, text_only, last_error, blind)
@@ -1433,9 +1437,81 @@ def _reads_locally(strategy: "TextDetectionStrategy") -> bool:
 
 def _ocr_while_waiting(source: Any) -> bool:
     """Whether the session of ``source`` asked for OCR during web lookups (Config.ocr_while_waiting)."""
+    return _session_setting(source, "ocr_while_waiting")
+
+
+def _session_setting(source: Any, name: str) -> bool:
     try:
-        return source.driver.event_sdk.config_handler.config.ocr_while_waiting is True
+        return getattr(source.driver.event_sdk.config_handler.config, name) is True
     except AttributeError:
+        return False
+
+
+def _later_locator_shown(strategies: list, element: str, index: int) -> Callable[[], bool] | None:
+    """A ``poll_wait`` check that is met once a locator listed after ``element`` for this step is on the screen, after
+    ``element`` has had ``NEXT_LOCATOR_AFTER_S`` to show; None when no polling lookup applies, or for an ``index`` past
+    the first match, which a look for a visible match cannot vouch for.
+
+    It ends the wait of a stale locator early, so the fallback ladder tries the next one (Config.next_locator_while_waiting).
+    The later locators resolve only once the head start is over, so a lookup that finds ``element`` in time never
+    resolves them.
+    """
+    sources = [
+        s.element_source for s in strategies
+        if getattr(s.element_source, "polls_for_element", False) is True
+        and _session_setting(s.element_source, "next_locator_while_waiting")
+    ]
+    if not sources or index:
+        return None
+    since = time.monotonic()
+    later: list[str] | None = None
+
+    def shown() -> bool:
+        nonlocal later
+        if time.monotonic() - since < NEXT_LOCATOR_AFTER_S:
+            return False
+        if later is None:
+            later = _later_native_forms(element)
+        for locator in later:
+            if any(_visible(source, locator) for source in sources):
+                internal_logger.debug("'%s' is on the screen, so the lookup of '%s' stops waiting", locator, element)
+                return True
+        return False
+
+    return shown
+
+
+def _later_native_forms(element: str) -> list[str]:
+    """The step's locators listed after ``element``, as a polling source looks them up (``_native_form``); none when
+    the step's candidates do not resolve, such as a ``${name}`` no elements file defines, which the ladder reports when
+    it gets there."""
+    try:
+        pool = [str(locator) for locator in test_context.alternatives(element)]
+    except OpticsError:
+        return []
+    if element not in pool:
+        return []
+    return [form for locator in pool[pool.index(element) + 1:] if (form := _native_form(locator)) is not None]
+
+
+def _native_form(locator: str) -> str | None:
+    """``locator`` as a polling source looks it up, or None when that source's look cannot speak for it: an image, an
+    OCR-only ``text_only:`` value, or an ``id:`` with no id, which its own lookup reports when the ladder reaches it."""
+    stripped, text_only = utils.parse_text_only_prefix(locator)
+    if text_only or utils.determine_element_type(stripped) == "Image":
+        return None
+    try:
+        return utils.resolve_locator(stripped)
+    except OpticsError:
+        return None
+
+
+def _visible(source: Any, locator: str) -> bool:
+    """One look, no waiting, for a visible match: a hidden node in the page must not end a wait."""
+    try:
+        return bool(source.check_elements([locator], visible=True)[0])
+    # A look that fails proves nothing; the lookup's own next poll reports a session that ended.
+    except Exception:  # noqa: BLE001
         return False
 
 
